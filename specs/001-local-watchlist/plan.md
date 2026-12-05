@@ -120,11 +120,16 @@ specs/001-local-watchlist/
 src/
 ├── cli.ts                  # 真实入口（bin 指向 dist/cli.js）：挂 zod 中文 locale → 装配真实端口 → runCli → process.exit
 ├── ports.ts                # Clock / EnvReader / OutputSink / FileIo / WriteSteps 端口类型
+├── adapters/
+│   └── node-ports.ts       # 端口的真实实现：fs/os/process 适配，errno 收窄只在这里发生
 ├── cli/
-│   ├── run.ts              # runCli(argv, ports): Promise<CliResult> —— 全部可测逻辑的顶点
+│   ├── run.ts              # CommandPayload / CliResult 类型声明 + runCli 分派
 │   ├── parse-args.ts       # parseArgs 封装 → ParsedCommand 联合；解析失败 → AppError
 │   ├── exit-code.ts        # CliResult → 退出码的唯一映射点
-│   └── render.ts           # 人类可读 / 机器可读两套渲染器（只产字符串，不碰流）
+│   ├── render.ts           # 人类可读 / 机器可读两套渲染器（只产字符串，不碰流）
+│   └── commands/
+│       ├── add.ts          # handleAdd(command, ports): Promise<CliResult>
+│       └── list.ts         # handleList(command, ports): Promise<CliResult>
 ├── domain/
 │   ├── errors.ts           # AppError 可辨识联合 + CorruptReason
 │   ├── slug.ts             # 输入规范化 + GitHub 规则校验 + CanonicalSlug 名义类型
@@ -163,6 +168,11 @@ tests/
 
 不设 `services/` 层：本轮业务逻辑只有「查重后决定是新增还是幂等返回」一件事，
 放进 `domain/add.ts` 作纯函数即可。多加一层只会让 review 多翻一次文件而不增加信息。
+
+`adapters/` 与 `cli/commands/` 两个目录是拆 tasks 时补上的，起因是初版树有两处落点缺失
+（真实端口实现无处安放；两条命令的编排若都写进 `run.ts` 则无法并发施工）。
+两者都只是**文件位置**的补充，**未改动 data-model.md 里任何已裁决的导出签名** ——
+`runCli(argv, ports)` 的签名与所在文件保持原样。
 
 ## 已知风险与需要所有者裁决的一处偏差
 
