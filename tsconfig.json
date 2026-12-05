@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json.schemastore.org/tsconfig",
+
+  // 本文件是「检查用」配置：npm run typecheck 与 ESLint 的类型服务都读它，覆盖 src + tests。
+  // 产物构建走 tsconfig.build.json（只含 src，有 outDir）。
+  "compilerOptions": {
+    "target": "es2023",
+    "lib": ["es2023"],
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "types": ["node"],
+    "noEmit": true,
+
+    // ── 宪法规定的下限，不得下调 ──
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+
+    // ── 额外收紧：每条都对应一类 AI 高频漏洞 ──
+    // 可选字段当必填用：{ etag?: string } 不再能被赋 undefined 蒙混过关（宪法埋坑类别之一）
+    "exactOptionalPropertyTypes": true,
+    // 漏写 return 的分支：函数声明了返回值却有路径走不到 return
+    "noImplicitReturns": true,
+    // switch 分支漏 break 导致穿透
+    "noFallthroughCasesInSwitch": true,
+    // 未使用的变量/参数：AI 重构后常留下僵尸绑定，掩盖"本该用它却用了别的"
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    // 索引签名上的点号访问：读快照 JSON 时 obj.foo 会被迫写成 obj['foo']，暴露"这是未校验数据"
+    "noPropertyAccessFromIndexSignature": true,
+    // catch (e) 里 e 是 unknown 而非 any（strict 已含，显式写出以便 review 时有据可依）
+    "useUnknownInCatchVariables": true,
+    "noImplicitOverride": true,
+
+    // ── 模块语法：保持与 Node ESM 一致，相对导入须带 .js 后缀 ──
+    "verbatimModuleSyntax": true,
+    "isolatedModules": true,
+    // 禁止 enum / namespace / 构造函数参数属性等不可擦除语法。
+    // 宪法原则 III 要求用可辨识联合而非 enum 建模状态，这条是它的机械执行点。
+    "erasableSyntaxOnly": true,
+
+    "sourceMap": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true
+  },
+  "include": ["src/**/*.ts", "tests/**/*.ts"]
+}

@@ -1,0 +1,33 @@
+{
+  "name": "ghwatch",
+  "version": "0.0.0",
+  "private": true,
+  "description": "GitHub 仓库监控 CLI —— AI 生成代码 / 人类主攻 Code Review 的 TypeScript kata",
+  "type": "module",
+  "bin": {
+    "ghwatch": "dist/cli.js"
+  },
+  "engines": {
+    "node": ">=20.19"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "lint": "eslint .",
+    "test": "vitest run --passWithNoTests",
+    "verify": "npm run typecheck && npm run lint && npm run test",
+    "build": "tsc -p tsconfig.build.json",
+    "dev": "tsx src/cli.ts"
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^26.6.11",
+    "eslint": "^10.16.0",
+    "tsx": "^4.23.15",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.74.0",
+    "vitest": "^4.1.12"
+  }
+}

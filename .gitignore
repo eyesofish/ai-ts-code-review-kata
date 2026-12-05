@@ -1,0 +1,15 @@
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+*.log
+.env
+.env.local
+
+# ghwatch 运行时快照（本地数据，不入库）
+.ghwatch/
+
+# Kata 密封答案：review 提交前绝不入库。
+# 否则你一跑 git status / git diff 就提前看到答案，密封协议失效。
+# 开封后由 Claude 重命名为 NNN.opened.md（不被忽略）再提交留档。
+.kata/answers/*.sealed.md
