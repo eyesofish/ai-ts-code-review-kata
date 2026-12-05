@@ -64,3 +64,33 @@
   **例外**：真实模式下若发现自己违反了宪法，必须立即说明并修正。
 - 不要为了让 `verify` 过关而放宽 `tsconfig.json` 或 `eslint.config.js`。门禁下限写在宪法里。
 - 不要创建 `.cursorrules` —— 本仓库的规则源是宪法 + 本文件，`.cursorrules` 不被任何环节读取。
+
+## Sub-agent 模型分层调度规则
+
+**架构与审计阶段**（`/speckit.specify`、`/speckit.clarify`、`/speckit.plan`、`/speckit.tasks`、
+`/speckit.analyze`、`/speckit.checklist`）：全部在主会话由强力主模型直接完成，**禁止下放给轻量模型**。
+这些阶段的产出物（类型契约、状态机建模、异常分支划分）就是后续 review 的靶子，
+判断质量直接决定 kata 的训练价值。
+
+**代码实现阶段**（`/speckit.implement`）：
+
+- 主会话只作 Orchestrator：读 `tasks.md` 的依赖关系，拆分可并行单元，分发，验收。
+- 带 `[P]` 标记且**文件路径互不重叠**的任务，用 `ts-implementer` sub-agent 并发执行，
+  主会话不逐行手写实现代码。文件路径有重叠的任务必须串行，不得并发派发。
+- 所有 sub-agent 返回后，主会话负责跑全量 `npm run verify`（typecheck + lint + test），
+  三项全绿才算交付。sub-agent 自检通过 ≠ 交付达标。
+- sub-agent 回传的 `exports` 签名必须与 `data-model.md` / `plan.md` 对账；
+  有偏移时由主会话修正，不要让偏移流进 review。
+
+**Kata 协议与并发施工的交界（硬性）**：
+
+- **埋坑永远是主会话独占动作。** sub-agent 一律按宪法尽力写对，不知道、也不得被告知本轮缺陷类别。
+  缺陷在所有 sub-agent 返回、主会话对账之后，由主会话亲手埋入并重跑 `npm run verify`。
+- `.kata/` 整个目录对 sub-agent 关闭。`NNN.sealed.md` 只能由主会话撰写。
+- 埋坑后若再次派发 sub-agent 修改相邻代码，必须在任务描述里限定改动范围，
+  防止 sub-agent 顺手"修好"了故意埋入的缺陷 —— 这类静默回退会直接废掉本轮训练。
+
+**模型选择**：`ts-implementer` 默认 `model: haiku`。本仓库门禁极严
+（零断言 + `exactOptionalPropertyTypes` + `noUncheckedIndexedAccess` + `strictTypeChecked`），
+若 haiku 反复卡在同一类门禁错误上，把 `.claude/agents/ts-implementer.md` 的
+`model` 改成 `sonnet` 再派发，不要靠主会话反复返工去兜。
