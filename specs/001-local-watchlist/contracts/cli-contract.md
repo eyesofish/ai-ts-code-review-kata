@@ -187,9 +187,11 @@ stdout 不产生半截不可解析的内容；两条合起来的唯一解是 std
 
 | 变量 | 作用 | 校验 |
 | --- | --- | --- |
-| `GHWATCH_ROOT` | 覆盖存储**根目录**（替换 `os.homedir()` 的位置）。完整路径仍为 `<root>/.ghwatch/watchlist.json` | 未设置 → 用主目录；设为空串或纯空白 → 拒绝并报输入非法（退出码 2），**绝不静默回退** |
+| `GHWATCH_ROOT` | 覆盖存储**根目录**（替换 `os.homedir()` 的位置）。完整路径仍为 `<root>/.ghwatch/watchlist.json` | 过 `StorageRootSchema`（`z.string().trim().min(1)`）。未设置 → 用主目录（**不过 schema**，「未设置」不是「值非法」）；空串或纯空白 → 拒绝并报输入非法（退出码 2），**绝不静默回退**；首尾空白被去掉 |
 
-相对路径按当前工作目录解析（`path.resolve`）。
+相对路径按**进程的工作目录**解析（`path.resolve(cwd, root)`）。这个 `cwd` 是 `Ports` 上的一个
+显式字段，由 `src/cli.ts` 传入 `process.cwd()` —— 存储层自己不读 `process.cwd()`。
+这样「`GHWATCH_ROOT` 是相对路径」这条分支在测试里可以不改动进程工作目录就被断言（research.md R-14）。
 
 > 变量名由 plan 阶段取定（spec 只说「覆盖存储根目录」，未给名字）。
 > 若所有者更想要「变量直接指向工具目录本身」，改动面只有 `store/paths.ts` 与本文件。

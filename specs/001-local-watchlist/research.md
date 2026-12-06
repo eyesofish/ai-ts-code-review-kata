@@ -144,13 +144,20 @@ BMP 之外（代理对）会不一致。但 FR-006 把仓库名限制在 `A-Za-z
 `catch (e)` 里的 `e` 是 `unknown`，宪法禁止直取 `e.message`。统一走一个收窄函数：
 
 ```ts
-const ErrnoLikeSchema = z.looseObject({ code: z.string(), message: z.string() });
+const ErrnoLikeSchema = z.object({ code: z.string(), message: z.string() });
 // 返回 { tag: 'errno', code, message } | { tag: 'opaque', text: string }
-export function toErrnoLike(e: unknown): ErrnoLike { /* safeParse 后分支 */ }
+export function narrowThrown(e: unknown): NarrowedThrown { /* safeParse 后分支 */ }
 ```
 
 这个函数是**全仓库所有 `catch` 块的唯一出口**（`parse-args`、`read`、`write` 共用），
 于是「异常是怎么被收窄的」在 review 时只需要看一处。
+名字与类型以 data-model.md §5 为准：`narrowThrown` / `NarrowedThrown`。
+
+**用 `z.object` 而不是 `z.looseObject`**（已实测）：收窄只需要 `code` 与 `message` 两个字段，
+多余键对分支判断没有用，没必要透传。实测 `z.object({ code, message })` 能从
+`Object.assign(new Error('boom'), { code: 'EACCES' })` 上取到 `message` —— 尽管
+`Error.prototype.message` 是不可枚举属性，zod 走的是属性读取而不是 `Object.keys`，所以拿得到。
+这是本条的实测前提：若改成只认可枚举属性的写法，Node 抛出的 errno 错误会全部落进 `opaque` 分支。
 
 **Alternatives considered**：
 - `commander` / `yargs`——否决，所有者指定零新增依赖，而本轮只有 2 条命令 1 个布尔选项。
@@ -160,17 +167,24 @@ export function toErrnoLike(e: unknown): ErrnoLike { /* safeParse 后分支 */ }
 
 ## R-07 版本闸门必须排在形状闸门**之前**，且不能用 `z.literal`
 
-**Decision**：读取分两阶段：
+**Decision**：读取分两阶段。**机制**用两遍解析（`z.record` → `z.object`，见 R-10）；
+本条只负责**顺序**：
 
 ```ts
-// 阶段一：只看版本，不管其余形状
-const VersionEnvelopeSchema = z.looseObject({ version: z.number().int() });
-// 阶段二：版本受支持后，才做完整形状校验
-const StoredWatchlistSchema = z.looseObject({ version: z.number().int(), repos: z.array(StoredRepoSchema) });
+// 阶段一：先确认是对象，再只看版本，不管其余形状
+const AnyRecordSchema = z.record(z.string(), z.unknown());
+const version = z.number().int().safeParse(record['version']);   // 缺失/非整数 → corrupt
+// 阶段二：版本受支持后，才逐条校验 repos 的已知字段
+const KnownRepoFieldsSchema = z.object({ canonical: …, display: …, addedAt: … });
 ```
 
-`SUPPORTED_VERSIONS = [1] as const`；阶段一通过后若版本不在其中 → `version-unsupported`
+`SUPPORTED_WATCHLIST_VERSIONS = [1] as const`；阶段一通过后若版本不在其中 → `version-unsupported`
 （退出码 5），**不进入阶段二**。
+
+> 初稿这里写的是 `VersionEnvelopeSchema` / `StoredWatchlistSchema` 两个
+> `z.looseObject` schema。**那套写法已被 R-10 取代**（`looseObject` 的隐式透传靠不住），
+> 留着会和 data-model.md §4 的两遍解析以及 plan.md 的已裁决清单第 4 点打架。
+> 本条只对「顺序」负责；schema 的构造方式一律以 R-10 与 data-model.md §4 为准。
 
 **Rationale**：顺序决定用户看到什么。若先做完整形状校验，一个「版本号为 2、形状也随之改变」
 的将来格式会被报成「清单损坏」——而 clarify 第 1 问的结论恰恰是：文件完好，只是比工具新，
@@ -178,7 +192,7 @@ const StoredWatchlistSchema = z.looseObject({ version: z.number().int(), repos: 
 
 **为什么 `version` 用 `z.number().int()` 而不是 `z.literal(1)`**：
 用 `z.literal(1)` 的话，解析出来的类型是字面量 `1`，后续写
-`if (!SUPPORTED_VERSIONS.includes(parsed.version))` 会被
+`if (!SUPPORTED_WATCHLIST_VERSIONS.includes(parsed.version))` 会被
 `@typescript-eslint/no-unnecessary-condition`（`strictTypeChecked` 成员）判为恒假条件而报错
 ——而且更糟的是，那样一来「版本不受支持」就成了 schema 失败，退回到「损坏」语义，
 与 FR-030 直接冲突。**版本必须作为一个普通数字解出来，再由业务逻辑判断是否受支持。**
@@ -363,6 +377,51 @@ const KnownRepoFieldsSchema = z.object({ canonical: …, display: …, addedAt: 
 
 **实测确认**：改后 `npm run typecheck` 与 `npm run lint` 均 exit 0；
 `DisplaySlugSchema` 输出保持普通 `string`（展示名不是名义类型，没有同一性语义，不加 brand）。
+
+## R-14 环境变量入口也要过 schema；相对路径的解析基准收进 Ports
+
+这条是 `/speckit-analyze` 查出的缺口，所有者裁决后补的。
+
+**缺口**：FR-017 点名「命令行参数、清单存储文件内容、**环境变量**」三条入口都要经运行时校验，
+但初稿只给了前两条 schema，环境变量路径上只有一段手写的「空串 / 纯空白」判断。
+plan.md 的 Constitution Check 当时写了个 `StorageRootSchema` 来宣称原则 IV 合规 ——
+而那个名字在 data-model 与 tasks 里都不存在。合规论证不能挂在一个不存在的导出名上。
+
+**Decision**：
+
+```ts
+// src/store/paths.ts
+export const StorageRootSchema = z.string().trim().min(1);
+```
+
+**已实测**（zod 4.6.7）：`trim` 在 `min` 之前生效 ——
+
+| 输入 | 结果 |
+| --- | --- |
+| `''` | rejected |
+| `'   '` | rejected |
+| `'  C:/tmp  '` | ok，值为 `'C:/tmp'`（首尾空白被去掉） |
+| `'./rel'` | ok，值原样透出 |
+
+`.trim()` 未被 zod 4 标记 `@deprecated`（带着它跑 `npm run lint` 为 exit 0），
+不触发 R-01 的禁用清单。
+
+**环境变量未设置时不过这个 schema**：「未设置」是默认行为（回落 `homeDir`），
+「设了一个非法值」才是错误。把两者合并成一次 schema 调用就会丢掉这个区别，
+而 FR-029 要的恰恰是这个区别。
+
+**相对路径的基准收进端口**：上表最后一行是关键 —— schema 只保证「非空」，
+相对路径仍需要一个解析基准。基准取 `Ports.cwd`（由 `src/cli.ts` 传 `process.cwd()`），
+**不在 `store/paths.ts` 里直接读 `process.cwd()`**。理由与 `homeDir` 一致：
+那是端口之外的隐式输入，放任它，「`GHWATCH_ROOT` 是相对路径」这条分支的行为就取决于
+测试进程当时在哪个目录 —— 既不可断言，也破坏了 plan.md「所有副作用收拢到显式端口背后」的取舍。
+
+**Alternatives considered**：
+- 让 `resolveStorageLayout` 内部调 `path.resolve(root)`（隐式吃 `process.cwd()`）——否决，同上。
+- 在 schema 里连带做路径规范化（`.transform(path.resolve)`）——否决。schema 的职责是判合法，
+  路径拼装是 `resolveStorageLayout` 的职责；混在一起，「哪一层决定了最终路径」就说不清了。
+
+---
 
 ## 遗留在 plan 之外、本轮明确不做的技术选项
 

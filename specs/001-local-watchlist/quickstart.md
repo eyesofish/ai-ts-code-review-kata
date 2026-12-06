@@ -12,6 +12,11 @@ npm install      # 依赖只有 zod（运行时）+ tsx/vitest/eslint/typescript
 
 本地运行走 `tsx`，不要指望 `node src/cli.ts` —— Node 20 不支持原生类型剥离。
 
+**本手册一律用 `npx tsx src/cli.ts`，不用 `npm run dev --`。** 这不是风格偏好：
+`npm run` 会把 `> ghwatch@0.0.0 dev` 这样的横幅写进 **stdout**，
+场景十那条「失败路径 stdout 必须是 0 字节」的断言会被 npm 自己的输出直接弄假。
+平时手敲着玩用 `npm run dev --` 没问题，照本手册走查请用 `npx tsx`。
+
 ## 门禁（第一道，三项全绿才算交付）
 
 ```powershell
@@ -43,7 +48,7 @@ Remove-Item -Recurse -Force $env:GHWATCH_ROOT -ErrorAction SilentlyContinue
 ## 场景一：零配置首次添加（US1 / SC-001）
 
 ```powershell
-npm run dev -- add vercel/next.js
+npx tsx src/cli.ts add vercel/next.js
 echo "exit=$LASTEXITCODE"
 Get-Content "$env:GHWATCH_ROOT\.ghwatch\watchlist.json"
 ```
@@ -54,8 +59,8 @@ Get-Content "$env:GHWATCH_ROOT\.ghwatch\watchlist.json"
 ## 场景二：幂等重复添加（US1 场景 2-3 / SC-007 / FR-009）
 
 ```powershell
-npm run dev -- add Vercel/Next.js       # 仅大小写不同
-npm run dev -- add vercel/next.js --json
+npx tsx src/cli.ts add Vercel/Next.js       # 仅大小写不同
+npx tsx src/cli.ts add vercel/next.js --json
 Get-Content "$env:GHWATCH_ROOT\.ghwatch\watchlist.json"
 ```
 
@@ -66,9 +71,9 @@ Get-Content "$env:GHWATCH_ROOT\.ghwatch\watchlist.json"
 ## 场景三：列出与顺序（US2 / FR-023）
 
 ```powershell
-npm run dev -- add microsoft/TypeScript
-npm run dev -- list
-npm run dev -- list --json
+npx tsx src/cli.ts add microsoft/TypeScript
+npx tsx src/cli.ts list
+npx tsx src/cli.ts list --json
 ```
 
 **预期**：`microsoft/typescript` 排在 `vercel/next.js` **之前**——按规范标识升序，
@@ -78,7 +83,7 @@ npm run dev -- list --json
 
 ```powershell
 Remove-Item -Recurse -Force "$env:GHWATCH_ROOT\.ghwatch"
-npm run dev -- list
+npx tsx src/cli.ts list
 echo "exit=$LASTEXITCODE"
 Test-Path "$env:GHWATCH_ROOT\.ghwatch\watchlist.json"
 ```
@@ -91,24 +96,25 @@ Test-Path "$env:GHWATCH_ROOT\.ghwatch\watchlist.json"
 逐条跑，每条都应是退出码 2、诊断走 stderr、清单内容不变：
 
 ```powershell
-npm run dev -- add vercel                      # 缺斜杠
-npm run dev -- add a/b/c                       # 多于一个斜杠
-npm run dev -- add "  "                        # 纯空白
-npm run dev -- add https://gitlab.com/a/b      # 非 github.com
-npm run dev -- add "a b/c"                     # 非法字符
-npm run dev --                                 # 没有子命令
-npm run dev -- list --verbose                  # 未知选项
+npx tsx src/cli.ts add vercel                   # 缺斜杠
+npx tsx src/cli.ts add a/b/c                    # 多于一个斜杠
+npx tsx src/cli.ts add "  "                     # 纯空白
+npx tsx src/cli.ts add https://gitlab.com/a/b   # 非 github.com
+npx tsx src/cli.ts add "a b/c"                  # 非法字符
+npx tsx src/cli.ts                              # 没有子命令
+npx tsx src/cli.ts list --verbose               # 未知选项
 ```
 
 顺便验两条能通过的：
 
 ```powershell
-npm run dev -- add "  vercel/next.js  "                 # 去两端空白后合法
-npm run dev -- add https://github.com/vercel/next.js.git # URL + .git 后缀
+npx tsx src/cli.ts add "  vercel/next.js  "                  # 去两端空白后合法
+npx tsx src/cli.ts add https://github.com/vercel/next.js.git # URL + .git 后缀
 ```
 
-> `npm run dev -- add owner/.github` 会被**拒绝**。这是 spec FR-006 规定的行为，
-> 与真实 GitHub 语义的已知偏差，不是 bug —— 见 plan.md 风险 1。
+> `npx tsx src/cli.ts add owner/.github` 会被**拒绝**。这是 spec FR-006 规定的行为，
+> 与真实 GitHub 语义的已知偏差，不是 bug —— 所有者已裁决**维持拒绝**
+> （见 spec.md Assumptions 与 plan.md 风险 1）。
 
 ## 场景六：清单损坏不被覆盖（US1 场景 6 / US2 场景 4 / SC-003 / FR-015）
 
@@ -117,16 +123,16 @@ $f = "$env:GHWATCH_ROOT\.ghwatch\watchlist.json"
 
 # 6a 非法 JSON
 Set-Content $f "{ not json"
-npm run dev -- add a/b ; echo "exit=$LASTEXITCODE"
+npx tsx src/cli.ts add a/b ; echo "exit=$LASTEXITCODE"
 Get-Content $f          # 必须原样不变
 
 # 6b 0 字节
 Clear-Content $f
-npm run dev -- list ; echo "exit=$LASTEXITCODE"
+npx tsx src/cli.ts list ; echo "exit=$LASTEXITCODE"
 
 # 6c 形状不符
 Set-Content $f '{"version":1,"repos":[{"canonical":"a/b"}]}'
-npm run dev -- list ; echo "exit=$LASTEXITCODE"
+npx tsx src/cli.ts list ; echo "exit=$LASTEXITCODE"
 ```
 
 **预期**：三者退出码都是 3；诊断里有**文件完整路径**与问题性质；
@@ -137,8 +143,8 @@ npm run dev -- list ; echo "exit=$LASTEXITCODE"
 
 ```powershell
 Set-Content $f '{"version":2,"repos":[]}'
-npm run dev -- list ; echo "exit=$LASTEXITCODE"
-npm run dev -- add a/b ; echo "exit=$LASTEXITCODE"
+npx tsx src/cli.ts list ; echo "exit=$LASTEXITCODE"
+npx tsx src/cli.ts add a/b ; echo "exit=$LASTEXITCODE"
 Get-Content $f
 ```
 
@@ -149,7 +155,7 @@ Get-Content $f
 
 ```powershell
 Set-Content $f '{"version":1,"lastSyncedAt":"2027-01-01T00:00:00.000Z","repos":[{"canonical":"vercel/next.js","display":"Vercel/Next.js","addedAt":"2026-12-05T10:00:00.000Z","stars":128000}]}'
-npm run dev -- add microsoft/TypeScript
+npx tsx src/cli.ts add microsoft/TypeScript
 Get-Content $f
 ```
 
@@ -163,10 +169,10 @@ $real = "$env:USERPROFILE\.ghwatch\watchlist.json"
 $before = Test-Path $real
 
 $env:GHWATCH_ROOT = ""
-npm run dev -- add a/b ; echo "exit=$LASTEXITCODE"
+npx tsx src/cli.ts add a/b ; echo "exit=$LASTEXITCODE"
 
 $env:GHWATCH_ROOT = "   "
-npm run dev -- add a/b ; echo "exit=$LASTEXITCODE"
+npx tsx src/cli.ts add a/b ; echo "exit=$LASTEXITCODE"
 
 Test-Path $real   # 必须与 $before 相同
 ```
@@ -174,14 +180,24 @@ Test-Path $real   # 必须与 $before 相同
 **预期**：两次都是退出码 2 并说明原因；**绝不**静默回退到真实主目录。
 最后那行是本场景的要点：真实主目录下不能因此多出任何文件。
 
+顺带验一条该被**接受**的：
+
+```powershell
+$env:GHWATCH_ROOT = "  $env:TEMP\ghwatch-manual  "   # 首尾带空白
+npx tsx src/cli.ts list ; echo "exit=$LASTEXITCODE"
+```
+
+**预期**：退出码 0 —— `StorageRootSchema` 先 `trim` 再判非空，首尾空白被去掉而不是报错
+（research.md R-14）。「空白被去掉」与「纯空白被拒」是同一条 schema 的两面，一起验才说明它对。
+
 ## 场景十：流分离（FR-021 / SC-006）
 
 ```powershell
-npm run dev -- list --json 1> out.txt 2> err.txt
+npx tsx src/cli.ts list --json 1> out.txt 2> err.txt
 Get-Content out.txt    # 可被 JSON 解析
 Get-Content err.txt    # 空
 
-npm run dev -- add vercel 1> out.txt 2> err.txt
+npx tsx src/cli.ts add vercel 1> out.txt 2> err.txt
 Get-Content out.txt    # 必须是空文件 —— 失败路径 stdout 零输出
 Get-Content err.txt    # 诊断在这里
 Remove-Item out.txt, err.txt
@@ -200,7 +216,9 @@ npx vitest run tests/integration/atomic-write.test.ts
 ```
 
 **该测试必须断言**：注入失败后目标文件与写入前**逐字节相同**、临时文件无残留、
-退出码为 4，且重复执行结果一致（不依赖睡眠或时序）。
+`exitCodeOf(result) === 4`，且重复执行结果一致（不依赖睡眠或时序）。
+退出码经 `handleAdd` + `exitCodeOf` 在进程内断言，**不起子进程** —— spec US1 场景 10 要的是
+「以 IO 失败**退出码**结束」，只断一个 `io-failure` 对不上原文（tasks.md T025 同口径）。
 `prepare` 与 `discard` 跑在真实文件系统上，只有 `commit` 被替换——否则断言验的是假东西。
 
 ## 全量测试

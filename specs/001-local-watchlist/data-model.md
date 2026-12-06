@@ -227,7 +227,8 @@ export function parseRepoInput(raw: string): RepoInputOutcome;
 | `""` / `"   "` | rejected |
 | 含空格、`~`、`:`、`?` 的名称 | rejected（段内正则，FR-006） |
 | owner > 39 或 repo > 100 字符 | rejected（FR-006） |
-| `owner/.github`、`owner/.`、`owner/..` | rejected（FR-006 的 `.` 开头规则，**与真实 GitHub 语义的已知偏差，见 plan.md 风险 1**） |
+| `-bad/x`、`bad-/x`、`a--b/x` | rejected（owner 段连字符规则：不得首尾、不得连续，FR-006） |
+| `owner/.github`、`owner/.`、`owner/..` | rejected（FR-006 的 `.` 开头规则，**与真实 GitHub 语义的已知偏差；所有者已裁决维持拒绝，见 spec.md Assumptions**） |
 
 ---
 
@@ -544,6 +545,13 @@ export type Ports = {
   readonly fileIo: FileIo;
   /** 由调用方传入而非在内部调 os.homedir()，这样存储路径解析也能在测试里完全掌控 */
   readonly homeDir: string;
+  /**
+   * 相对路径的解析基准同理由调用方传入，不在内部读 process.cwd()。
+   * cli.ts 装配时传 process.cwd()，测试里传临时目录 —— 于是「GHWATCH_ROOT 是相对路径」
+   * 这条分支可以在不改动进程工作目录的前提下被断言。
+   * 读 process.cwd() 是个环境依赖的隐式输入，放任它就等于在端口之外开了一个副作用口子。
+   */
+  readonly cwd: string;
 };
 ```
 
@@ -567,15 +575,34 @@ export type StorageLayoutOutcome =
   | { readonly tag: 'rejected'; readonly error: AppError };
 
 /**
- * 环境变量未设置 → 用 homeDir。已设置但为空串或纯空白 → **拒绝并报 invalid-input**，
+ * 环境变量这条外部入口的运行时校验（宪法原则 IV / FR-017）。它和 argv、清单文件一样
+ * 必须过 schema 才能进业务逻辑 —— 三条入口一视同仁，不给任何一条开"反正只是个字符串"的后门。
+ *
+ * 实测语义（zod 4.6.7）：trim 在 min 之前生效，所以 '' 与 '   ' 都落到 rejected；
+ * '  C:/tmp  ' 解出的是去空白后的 'C:/tmp'。路径首尾空白一律视为用户笔误而非有意义的路径字符
+ * —— Windows 上带尾随空格的路径本身就不合法，留着它只会换来一个更难懂的 ENOENT。
+ */
+export const StorageRootSchema = z.string().trim().min(1);
+
+/**
+ * 环境变量未设置 → 用 homeDir，**此路径不过 StorageRootSchema**：
+ * 「未设置」与「设了一个非法值」是两件事，前者是默认行为，后者必须报错。
+ * 已设置 → 一律过 StorageRootSchema；空串或纯空白 → **拒绝并报 invalid-input**，
  * 绝不静默回退到 homeDir（FR-029）：静默回退会让用户以为写进了隔离目录，
  * 实际污染了真实主目录，而且这种错误完全无声。
+ *
+ * 相对路径以 cwd 为基准解析（`path.resolve(cwd, root)`），cwd 由 Ports 传入而不是读
+ * process.cwd() —— 后者是端口之外的隐式输入，会让这条分支的行为取决于测试进程当时在哪个目录。
  *
  * 注意 process.env 是索引签名类型，noPropertyAccessFromIndexSignature 下
  * 只能写 process.env['GHWATCH_ROOT']，不能写 process.env.GHWATCH_ROOT。
  * 这也正好把"未设置(undefined)"与"设为空串('')"两种状态摊在明面上 —— 它们的处理不同。
  */
-export function resolveStorageLayout(env: EnvReader, homeDir: string): StorageLayoutOutcome;
+export function resolveStorageLayout(
+  env: EnvReader,
+  homeDir: string,
+  cwd: string,
+): StorageLayoutOutcome;
 ```
 
 ### 读取与写入
@@ -680,7 +707,7 @@ argv ──parseArgv──▶ ParsedCommand ─┬─ add ──┐
 | FR-014 | `CorruptReason.empty-file` |
 | FR-015 | `CorruptReason.shape-mismatch` + `AppError.watchlist-corrupt.path` |
 | FR-016 | `StoredRepo.unknownFields` / `StoredWatchlist.unknownFields` + `mapping.ts` |
-| FR-017 | 三条入口各有 schema：`parseArgv`、`parseWatchlist`、`resolveStorageLayout` |
+| FR-017 | 三条入口各有 schema：argv（`parseArgv` + `CanonicalSlugSchema` / `DisplaySlugSchema`）、清单文件（`AnyRecordSchema` → 版本闸门 → `KnownRepoFieldsSchema`）、环境变量（`StorageRootSchema`） |
 | FR-018 | 全部结果为联合类型；`narrowThrown` 保证无异常穿透 |
 | FR-019 | `FileIo` 的 prepare / commit / discard 三分 + `saveWatchlist` 清理路径 |
 | FR-020 | `AppError.io-failure`（带 `operation` 便于定位哪一步） |
@@ -689,6 +716,6 @@ argv ──parseArgv──▶ ParsedCommand ─┬─ add ──┐
 | FR-023 | `sortByCanonical` |
 | FR-024 | `renderJson`（契约见 cli-contract.md） |
 | FR-027 | `exitCodeOf` |
-| FR-028 / FR-029 | `resolveStorageLayout` + `STORAGE_ROOT_ENV` |
+| FR-028 / FR-029 | `resolveStorageLayout` + `STORAGE_ROOT_ENV` + `StorageRootSchema`（相对路径以 `Ports.cwd` 为基准） |
 | FR-030 | `WatchlistParseOutcome.version-unsupported` + 两阶段校验顺序 |
 | FR-031 | `renderHuman` / `renderDiagnostic` 全中文；测试断言关键要素 |
