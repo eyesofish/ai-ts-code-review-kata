@@ -1,6 +1,11 @@
 {
   "$schema": "https://json.schemastore.org/claude-code-settings.json",
   "model": "opus[1m]",
+  "modelSettings": {
+    "claude-haiku-5-5": {
+      "maxEffortLevel": "low"
+    }
+  },
   "permissions": {
     "allow": [
       "Bash(npm run typecheck)",
@@ -8,6 +13,19 @@
       "Bash(npm run test)",
       "Bash(npm run verify)",
       "Bash(npx vitest run*)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Agent|Task",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/guard-implementer-dispatch.sh\""
+          }
+        ]
+      }
     ]
   }
 }
