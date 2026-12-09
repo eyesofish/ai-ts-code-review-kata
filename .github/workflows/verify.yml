@@ -1,0 +1,35 @@
+# 与本地交付门禁是同一条命令：npm run verify = tsc --noEmit + eslint + vitest。
+# CI 不另立规则 —— 门禁的唯一来源仍是 tsconfig.json / eslint.config.js，
+# 这里只保证「每次推送都真的跑过一遍」，让「门禁未过却宣称交付」在远端也无处藏身。
+name: verify
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: verify (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # 本地开发机是 Windows；加 Linux 是为了暴露路径分隔符、大小写敏感、换行符一类的平台假设。
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          # 与 CLAUDE.md「工具链事实」一致：钉死本地同款 Node，避免 CI 绿、本地红。
+          node-version: 20.19.5
+          cache: npm
+      - run: npm ci
+      - run: npm run verify
